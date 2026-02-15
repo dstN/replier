@@ -1,0 +1,106 @@
+{
+  "name": "Replier — Token Refresh",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 50
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule (Every 50 Days)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Load current token from environment and build refresh URL\nconst currentToken = $env.THREADS_ACCESS_TOKEN;\n\nif (!currentToken) {\n    throw new Error('THREADS_ACCESS_TOKEN not set. Check .env file and N8N_BLOCK_ENV_ACCESS_IN_NODE=false');\n}\n\nreturn [\n    {\n        json: {\n            _refreshUrl: `https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token&access_token=${currentToken}`,\n        },\n    },\n];"
+      },
+      "id": "load-token",
+      "name": "Load Current Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json._refreshUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "refresh-token",
+      "name": "Refresh Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [710, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the refresh response\nconst response = $input.first().json;\n\nif (!response.access_token) {\n    throw new Error('Token refresh failed — no new access_token in response. Manual re-auth required!');\n}\n\nconst expiresIn = response.expires_in || 5184000;\nconst expiryDate = new Date(Date.now() + expiresIn * 1000).toISOString();\n\nreturn [\n    {\n        json: {\n            status: 'TOKEN_REFRESHED',\n            newToken: response.access_token,\n            tokenType: response.token_type,\n            expiresIn: expiresIn,\n            expiryDate: expiryDate,\n            message: `Threads token refreshed successfully. New expiry: ${expiryDate}.\\n\\nIMPORTANT: Update THREADS_ACCESS_TOKEN in your .env file (or Plesk env vars) with the new token below, then restart n8n.\\n\\nNew token: ${response.access_token}`,\n            timestamp: new Date().toISOString(),\n        },\n    },\n];"
+      },
+      "id": "parse-refresh",
+      "name": "Parse Refresh Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log the result\nconst data = $input.first().json;\n\nconsole.log('=== TOKEN REFRESH RESULT ===');\nconsole.log(`Status: ${data.status}`);\nconsole.log(`Expiry: ${data.expiryDate}`);\nconsole.log(`Message: ${data.message}`);\nconsole.log('============================');\n\n// TODO: Wire a notification node here (Email, Telegram, Discord)\n// to alert you that the token was refreshed and needs to be\n// updated in .env / Plesk environment variables.\n\nreturn [{ json: data }];"
+      },
+      "id": "log-and-notify",
+      "name": "Log & Notify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1170, 300]
+    }
+  ],
+  "connections": {
+    "Schedule (Every 50 Days)": {
+      "main": [
+        [{ "node": "Load Current Token", "type": "main", "index": 0 }]
+      ]
+    },
+    "Load Current Token": {
+      "main": [
+        [{ "node": "Refresh Token", "type": "main", "index": 0 }]
+      ]
+    },
+    "Refresh Token": {
+      "main": [
+        [{ "node": "Parse Refresh Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Refresh Response": {
+      "main": [
+        [{ "node": "Log & Notify", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "staticData": null,
+  "tags": [
+    { "name": "replier" },
+    { "name": "maintenance" }
+  ],
+  "triggerCount": 1
+}
